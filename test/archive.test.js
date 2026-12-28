@@ -94,12 +94,13 @@ test('one topic, attributed messages, edits, replies and deletion links', async 
   const updated = env.serial;
   await remove({ ...base, message_ids: [50, 51] }, ctx(5));
   const [a, b, c, d] = posts();
-  assert.equal(a.text.slice(a.entities[1].offset), 'synthetic');
-  assert.match(b.text, /Я/);
+  assert.deepEqual(a.rich_message.blocks[1].text, [{ type: 'italic', text: 'synthetic' }]);
+  assert.match(JSON.stringify(b.rich_message), /Я/);
+  assert.match(JSON.stringify(c.rich_message), /Изменено/);
   assert.equal(b.reply_parameters.message_id, id);
   assert.equal(c.reply_parameters.message_id, id);
   assert.equal(d.reply_parameters.message_id, updated);
-  assert.match(d.text, /50, 51/);
+  assert.match(JSON.stringify(d.rich_message), /50, 51/);
   assert.equal(new Set(posts().map((p) => p.message_thread_id)).size, 1);
   assert.ok(posts().every((p) => p.protect_content && !p.business_connection_id));
   assert.ok(!JSON.stringify([...values]).includes('synthetic'));
@@ -176,10 +177,13 @@ test('media is resent using file IDs, unknown content marked', async () => {
       { ...base, message_id: i + 1, text: '', [k]: k === 'photo' ? [file] : file },
       ctx(i + 2),
     );
-    assert.equal(posts().at(-1)[k], file.file_id);
+    const post = posts().at(-1);
+    const type = k === 'voice' ? 'voice_note' : k;
+    if (['sticker', 'video_note'].includes(k)) assert.equal(post[k], file.file_id);
+    else assert.equal(post.rich_message.blocks[1][type].media, file.file_id);
   }
   await receive({ ...base, text: '' }, ctx(99));
-  assert.match(posts().at(-1).text, /не поддерживается/);
+  assert.match(JSON.stringify(posts().at(-1).rich_message), /не поддерживается/);
 });
 test('unknown outcome does not trigger a blind resend', async () => {
   await start();
@@ -240,4 +244,62 @@ test('unmapped deletions do not schedule phantom retries', async () => {
   await remove({ ...base, message_ids: [1] }, ctx(2));
   assert.equal(queue.length, 0);
   assert.equal(posts().length, 0);
+});
+
+test('article links the sender, preserves literal markup and folds the smallest profile photo', async () => {
+  await start();
+  env.photos = [
+    [
+      { width: 640, file_id: 'big' },
+      { width: 80, file_id: 'small' },
+    ],
+  ];
+  await receive(
+    { ...base, chat: { ...base.chat, username: 'example' }, text: '<tg-button> & 🐈' },
+    ctx(2),
+  );
+  const blocks = posts()[0].rich_message.blocks;
+  assert.equal(blocks[0].text[0].text.url, 'https://t.me/example');
+  assert.equal(blocks[1].text[0], '<tg-button> & 🐈');
+  assert.equal(blocks[2].summary[0].unix_time, base.date);
+  assert.equal(blocks[2].blocks[0].photo.media, 'small');
+  assert.ok(!blocks[2].is_open);
+  await receive(base, ctx(3));
+  assert.equal(calls.filter((c) => c.name === 'getUserProfilePhotos').length, 1);
+});
+test('rejected portrait is dropped without losing the rich post', async () => {
+  await start();
+  env.photos = [[{ width: 80, file_id: 'small' }]];
+  env.rejectAvatar = true;
+  await receive(base, ctx(2));
+  assert.equal(posts()[1].rich_message.blocks.at(-1).type, 'footer');
+  assert.equal(values.get('stat:sent'), 1);
+});
+test('unsupported rich messages fall back with linked author and shifted entities', async () => {
+  await start();
+  env.rich = false;
+  await receive({ ...base, entities: [{ type: 'bold', offset: 0, length: 9 }] }, ctx(2));
+  const p = posts().at(-1);
+  assert.equal(p.entities[0].url, 'tg://user?id=3');
+  assert.equal(p.text.slice(p.entities[1].offset), 'synthetic');
+});
+test('panel separates settings, confirms detachment and edits in place', async () => {
+  await start();
+  assert.ok(!calls.at(-1).rich_message.html.includes('Форум'));
+  await click('stats');
+  assert.match(calls.at(-1).rich_message.html, /table compact/);
+  await click('settings');
+  assert.equal(calls.at(-1).message_id, 7);
+  await click('unlink');
+  assert.equal(config().group, -5);
+  await click('detach:' + config().rev);
+  assert.equal(config().group, 0);
+});
+test('deletion points at the previous copy using legacy mapping', async () => {
+  await start();
+  values.set('topic:-5:3', 88);
+  values.set('msg:-5:88:3:50', 97);
+  await remove({ ...base, message_ids: [50] }, ctx(4));
+  assert.equal(posts()[0].reply_parameters.message_id, 97);
+  assert.ok(posts()[0].rich_message.blocks.at(-1).text[1].unix_time > base.date);
 });

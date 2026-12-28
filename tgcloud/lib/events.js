@@ -120,6 +120,7 @@ export async function receive(m, ctx, kind) {
     if (kind === 'delete') {
       if (!m.message_ids?.length) return count('skipped');
       job.deleted = m.message_ids;
+      job.observed = now();
       await count('deletions', job.deleted.length);
       return await dispatch(job, [], false);
     }

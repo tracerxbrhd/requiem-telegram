@@ -20,22 +20,29 @@ export function normalize(m, owner, edit) {
   const color = colors[m.chat.id % colors.length];
   const outgoing = m.from?.id === owner || !!m.sender_business_bot;
   const title = color + ' ' + label(m.chat);
-  const time = new Date((m.edit_date || m.date) * 1000).toISOString().slice(11, 19);
-  const author = outgoing ? '🟣 Я' : title;
-  const prefix =
-    (edit ? '✏️ Правка · ' : '') +
-    author +
-    ' · ' +
-    time +
-    ' UTC' +
-    (m.forward_origin ? ' · переслано' : '') +
-    (m.quote ? ' · цитата' : '');
+  const timestamp = m.edit_date || m.date;
+  const author = outgoing ? 'Я' : label(m.from?.first_name ? m.from : m.chat);
+  const authorId = outgoing ? owner : m.chat.id;
+  const username = outgoing
+    ? m.from?.id === owner && m.from.username
+    : m.chat.username || m.from?.username;
+  const profile =
+    username && /^[a-z0-9_]+$/i.test(username) ? 'https://t.me/' + username : 'tg://user?id=' + authorId;
+  const tags = [edit && 'Изменено', m.forward_origin && 'Переслано', m.quote && 'Цитата'].filter(
+    Boolean,
+  );
+  const prefix = [author, ...tags, stamp(timestamp)].join(' · ');
   const kind = Object.keys(types).find((k) => m[k]);
   const media = kind === 'photo' ? m.photo.at(-1) : m[kind];
   return {
     id: m.message_id,
     title,
     prefix,
+    author,
+    authorId,
+    profile,
+    timestamp,
+    tags,
     edit,
     reply: m.reply_to_message?.message_id || 0,
     text: m.text || m.caption || '',
@@ -51,7 +58,12 @@ function formatted(item) {
   const entities = item.entities.map((e) => ({ ...e, offset: e.offset + heading.length }));
   return {
     text: heading + item.text,
-    entities: [{ type: 'bold', offset: 0, length: heading.length - 1 }, ...entities],
+    entities: [
+      ...(item.profile
+        ? [{ type: 'text_link', url: item.profile, offset: 0, length: item.author.length }]
+        : []),
+      ...entities,
+    ],
   };
 }
 
@@ -86,4 +98,19 @@ export function request(item) {
     }
   }
   return ['send' + types[item.kind], params];
+}
+
+// Izhevsk fallback for clients that do not render Telegram's localized date entity.
+export function stamp(seconds) {
+  const iso = new Date((seconds + 4 * 3600) * 1000).toISOString();
+  return (
+    iso.slice(8, 10) +
+    '.' +
+    iso.slice(5, 7) +
+    '.' +
+    iso.slice(0, 4) +
+    ' · ' +
+    iso.slice(11, 19) +
+    ' UTC+4'
+  );
 }

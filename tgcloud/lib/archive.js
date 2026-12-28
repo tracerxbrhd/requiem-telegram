@@ -1,5 +1,6 @@
 import { api, kv } from 'sdk';
 import { read, guard, topicKey, count } from './state.js';
+import { article, deletion, portrait } from './article.js';
 import { request, asMedia } from './format.js';
 
 const retention = { ttl: 30 * 86400 };
@@ -38,7 +39,8 @@ export async function publish(c, job, items) {
   const lookup = (id) => read(mapping(job, thread, id));
   const first = items[0];
   const original = job.deleted ? job.deleted[0] : first.edit ? first.id : first.reply;
-  const prev = original && (await lookup(original));
+  const record = original && (await lookup(original));
+  const prev = record?.id || record;
   if (prev) target.reply_parameters = { message_id: prev, allow_sending_without_reply: true };
   let method, params;
   if (job.deleted) {
@@ -59,13 +61,36 @@ export async function publish(c, job, items) {
   } else {
     [method, params] = request(first);
   }
-  if ((await read('config'))?.rev !== c.rev) {
-    await count('skipped');
-    return;
+  // Keep native albums, round videos and stickers. Old retry payloads lack article metadata.
+  const rich = first?.authorId && items.length === 1 && !['sticker', 'video_note'].includes(first.kind);
+  const file = rich ? await portrait(first.authorId) : '';
+  const variants = [];
+  if (job.deleted) variants.push(deletion(job, prev, thread, record?.outgoing));
+  if (rich) {
+    if (file) variants.push(article(first, file));
+    variants.push(article(first, ''));
   }
   let result;
   try {
-    result = await api[method]({ ...target, ...params });
+    for (const variant of [...variants, null]) {
+      if ((await read('config'))?.rev !== c.rev) {
+        await count('skipped');
+        return;
+      }
+      try {
+        result = variant
+          ? await api.sendRichMessage({ ...target, rich_message: variant })
+          : await api[method]({ ...target, ...params });
+        break;
+      } catch (error) {
+        if (
+          !variant ||
+          error.code !== 400 ||
+          /thread not found|topic_deleted/i.test(error.description || '')
+        )
+          throw error;
+      }
+    }
   } catch (e) {
     if (e.code === 400 && /thread not found|topic_deleted/i.test(e.description || '')) {
       await kv.compareAndSwap(key, thread, 0);
@@ -77,7 +102,12 @@ export async function publish(c, job, items) {
   if (!job.deleted) {
     for (let i = 0; i < items.length; i++) {
       const id = sent[i]?.message_id;
-      if (id) await kv.set(mapping(job, thread, items[i].id), id, retention);
+      if (id)
+        await kv.set(
+          mapping(job, thread, items[i].id),
+          items[i].authorId ? { id, outgoing: items[i].authorId === c.owner } : id,
+          retention,
+        );
     }
   }
   await count('sent', sent.length);

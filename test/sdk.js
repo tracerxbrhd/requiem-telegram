@@ -9,9 +9,19 @@ export function reset() {
   values.clear();
   expiry.clear();
   calls.length = queue.length = 0;
-  Object.assign(env, { size: 2, valid: true, public: false, error: null, serial: 100, rich: true });
+  Object.assign(env, {
+    size: 2,
+    valid: true,
+    public: false,
+    error: null,
+    serial: 100,
+    rich: true,
+    photos: [],
+    rejectAvatar: false,
+  });
 }
 
+export const cache = { get: (k) => kv.get(k), set: (...args) => kv.set(...args) };
 export const kv = {
   async set(k, v, options = {}) {
     assert.match(k, /^[A-Za-z0-9._:/-]{1,128}$/);
@@ -57,6 +67,8 @@ export const api = new Proxy(
       return async (p) => {
         calls.push({ ...structuredClone(p), name });
         switch (name) {
+          case 'getUserProfilePhotos':
+            return { photos: env.photos };
           case 'getMe':
             return { id: 2, username: 'requiem_test' };
           case 'getChat':
@@ -75,7 +87,11 @@ export const api = new Proxy(
           case 'createForumTopic':
             return { message_thread_id: ++env.serial };
           case 'sendRichMessage':
-            if (!env.rich) throw { code: 400 };
+            if (
+              !env.rich ||
+              (env.rejectAvatar && p.rich_message.blocks?.some((b) => b.type === 'details'))
+            )
+              throw { code: 400 };
             break;
         }
         if (p.chat_id < 0 && env.error) throw env.error;
