@@ -65,7 +65,7 @@ export async function publish(c, job, items) {
   const rich = first?.authorId && items.length === 1 && !['sticker', 'video_note'].includes(first.kind);
   const variants = [];
   if (job.deleted) variants.push(deletion(job, prev, thread, record?.outgoing, c.owner));
-  if (rich) variants.push(article(first, c.owner));
+  if (rich) variants.push(article(first));
   let result;
   try {
     for (const variant of [...variants, null]) {

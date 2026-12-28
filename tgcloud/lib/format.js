@@ -23,7 +23,10 @@ export function normalize(m, owner, edit) {
   const authorId = outgoing ? owner : m.from?.id || m.chat.id;
   const sender = m.from?.id === authorId ? m.from : null;
   const peer = m.chat.id === authorId ? m.chat : null;
-  const author = outgoing ? 'Я' : label(sender?.first_name ? sender : peer || sender);
+  const person = sender?.first_name ? sender : peer;
+  const author = person?.first_name
+    ? label(person)
+    : sender?.username || (outgoing ? 'Мой профиль' : 'Собеседник');
   const username = sender?.username || peer?.username;
   const profile =
     username && /^[a-z0-9_]+$/i.test(username)
@@ -57,16 +60,18 @@ export function normalize(m, owner, edit) {
 
 function formatted(item) {
   if (!item.profile) return { text: item.prefix + '\n' + item.text, entities: [] };
-  const heading = [item.author, ...item.tags].join(' · ');
-  const entities = [{ type: 'text_link', url: item.profile, offset: 0, length: item.author.length }];
+  const heading = item.author;
+  const entities = [{ type: 'text_link', url: item.profile, offset: 0, length: heading.length }];
   const lines = [heading];
   if (item.text) {
-    const shift = heading.length + 1;
+    const shift = heading.length + 2;
     entities.push(...item.entities.map((e) => ({ ...e, offset: e.offset + shift })));
     lines.push(item.text);
   }
-  lines.push(stamp(item.timestamp));
-  return { text: lines.join('\n'), entities };
+  const footer = [stamp(item.timestamp), ...item.tags].join(' · ');
+  const content = lines.join('\n\n') + '\n\n';
+  entities.push({ type: 'italic', offset: content.length, length: footer.length });
+  return { text: content + footer, entities };
 }
 
 export function asMedia(item) {

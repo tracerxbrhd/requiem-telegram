@@ -26,7 +26,7 @@ const modules = await Promise.all(
 );
 const [owner, message, callback, link, receive, edit, remove, deliver, member, self] = modules;
 const profile = { id: 'link', user: { id: 1 }, is_enabled: true };
-const me = { id: 1, type: 'private' },
+const me = { id: 1, type: 'private', first_name: 'Alex', last_name: 'Example' },
   forum = { id: -5, type: 'supergroup' };
 const base = {
   message_id: 50,
@@ -94,8 +94,8 @@ test('one topic, attributed messages, edits, replies and deletion links', async 
   const updated = env.serial;
   await remove({ ...base, message_ids: [50, 51] }, ctx(5));
   const [a, b, c, d] = posts();
-  assert.deepEqual(a.rich_message.blocks[1].text, [{ type: 'italic', text: 'synthetic' }]);
-  assert.match(JSON.stringify(b.rich_message), /Я/);
+  assert.deepEqual(a.rich_message.blocks[2].text, [{ type: 'italic', text: 'synthetic' }]);
+  assert.match(JSON.stringify(b.rich_message), /Alex Example/);
   assert.match(JSON.stringify(c.rich_message), /Изменено/);
   assert.equal(b.reply_parameters.message_id, id);
   assert.equal(c.reply_parameters.message_id, id);
@@ -180,7 +180,7 @@ test('media is resent using file IDs, unknown content marked', async () => {
     const post = posts().at(-1);
     const type = k === 'voice' ? 'voice_note' : k;
     if (['sticker', 'video_note'].includes(k)) assert.equal(post[k], file.file_id);
-    else assert.equal(post.rich_message.blocks[1][type].media, file.file_id);
+    else assert.equal(post.rich_message.blocks[2][type].media, file.file_id);
   }
   await receive({ ...base, text: '' }, ctx(99));
   assert.match(JSON.stringify(posts().at(-1).rich_message), /не поддерживается/);
@@ -246,7 +246,7 @@ test('unmapped deletions do not schedule phantom retries', async () => {
   assert.equal(posts().length, 0);
 });
 
-test('consecutive messages use native author buttons and localized footers', async () => {
+test('consecutive messages use linked headings, two dividers and localized footers', async () => {
   await start();
   await receive(
     { ...base, chat: { ...base.chat, username: 'example' }, text: '<tg-button> & 🐈' },
@@ -258,16 +258,16 @@ test('consecutive messages use native author buttons and localized footers', asy
   for (const blocks of [a, b, c])
     assert.deepEqual(
       blocks.map((b) => b.type),
-      ['buttons', 'paragraph', 'footer'],
+      ['heading', 'divider', 'paragraph', 'divider', 'footer'],
     );
-  assert.equal(a[1].text[0], '<tg-button> & 🐈');
-  assert.equal(a[0].buttons[0].url, 'https://t.me/example?profile');
-  assert.equal(a[0].align, 'left');
-  assert.equal(a[2].text[0].unix_time, base.date);
-  assert.equal(b[0].align, 'right');
-  assert.deepEqual(b[0].buttons[0], { text: 'Я', url: 'tg://user?id=1' });
-  assert.equal(c[2].text[0].unix_time, base.date + 60);
-  assert.equal(c[2].text[2].text, 'Изменено');
+  assert.equal(a[2].text[0], '<tg-button> & 🐈');
+  assert.equal(a[0].text.url, 'https://t.me/example?profile');
+  assert.equal(a[0].text.text, 'Test');
+  assert.equal(a[4].text[0].unix_time, base.date);
+  assert.equal(b[0].align, undefined);
+  assert.deepEqual(b[0].text, { type: 'url', text: 'Alex Example', url: 'tg://user?id=1' });
+  assert.equal(c[4].text[0].unix_time, base.date + 60);
+  assert.equal(c[4].text[2].text, 'Изменено');
   assert.ok(!calls.some((c) => c.name === 'getUserProfilePhotos'));
 });
 
@@ -303,6 +303,8 @@ test('unsupported rich messages fall back with linked signature and original ent
   assert.equal(p.text.slice(profile.offset, profile.offset + profile.length), 'Test');
   assert.equal(p.text.slice(original.offset, original.offset + original.length), 'synthetic');
   assert.ok(profile.offset < original.offset);
+  assert.deepEqual(p.text.split('\n\n').slice(0, 2), ['Test', 'synthetic']);
+  assert.equal(p.entities.at(-1).type, 'italic');
   assert.match(p.text.split('\n').at(-1), /UTC/);
 });
 test('panel separates settings, confirms detachment and edits in place', async () => {
@@ -341,7 +343,7 @@ test('single deletion keeps identity above the notice time', async () => {
   await remove({ ...base, message_ids: [50] }, ctx(3));
   const blocks = posts().at(-1).rich_message.blocks;
   assert.match(JSON.stringify(blocks[0]), /tg:\/\/user/);
-  assert.match(JSON.stringify(blocks[1]), /удалено/);
+  assert.match(JSON.stringify(blocks[2]), /удалено/);
   assert.equal(blocks.at(-1).type, 'footer');
 });
 
@@ -354,7 +356,7 @@ test('profile target follows the actual sender across incoming, owner and automa
     { ...base, chat, from: { id: 8, username: 'bot' }, sender_business_bot: { id: 8 } },
     ctx(4),
   );
-  const links = posts().map((p) => p.rich_message.blocks[0].buttons[0].url);
+  const links = posts().map((p) => p.rich_message.blocks[0].text.url);
   assert.deepEqual(links, [
     'https://t.me/actual?profile',
     'https://t.me/owner?profile',
@@ -378,4 +380,17 @@ test('native captions preserve the profile link with non-BMP names', async () =>
   const e = sent.caption_entities[0];
   assert.equal(sent.caption.slice(e.offset, e.offset + e.length), '🌙 Луна');
   assert.equal(e.url, 'https://t.me/person?profile');
+});
+
+test('multiline content stays inside the two rules without injected controls', async () => {
+  await start();
+  const text = 'Один\n\nДва <b>три</b>';
+  await receive({ ...base, text, from: me }, ctx(2));
+  const blocks = posts()[0].rich_message.blocks;
+  assert.equal(blocks[2].text[0], text);
+  assert.deepEqual(
+    blocks.map((b) => b.type),
+    ['heading', 'divider', 'paragraph', 'divider', 'footer'],
+  );
+  assert.ok(!JSON.stringify(blocks).includes('buttons'));
 });

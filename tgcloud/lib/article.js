@@ -38,14 +38,12 @@ function body({ text, entities }) {
   });
 }
 
-function header(text, url, outgoing) {
-  const button = { text, url };
-  if (!outgoing) button.style = 'primary';
-  return { type: 'buttons', align: outgoing ? 'right' : 'left', buttons: [button] };
+function header(name, url) {
+  return { type: 'heading', size: 4, text: link(name, url) };
 }
 
-export function article(item, owner) {
-  const blocks = [header(item.author, item.profile, item.authorId === owner)];
+export function article(item) {
+  const blocks = [header(item.author, item.profile), { type: 'divider' }];
   if (item.kind && item.file) {
     const type = item.kind === 'voice' ? 'voice_note' : item.kind;
     const media = { type, media: item.file };
@@ -55,23 +53,21 @@ export function article(item, owner) {
   if (item.text) blocks.push(paragraph(body(item)));
   const footer = [date(item.timestamp)];
   if (item.tags.length) footer.push(' · ', { type: 'italic', text: item.tags.join(' · ') });
-  blocks.push({ type: 'footer', text: footer });
+  blocks.push({ type: 'divider' }, { type: 'footer', text: footer });
   return { blocks };
 }
 
 export function deletion(job, previous, thread, outgoing, owner) {
   const ids = job.deleted;
-  const blocks = [];
-  if (ids.length === 1 && typeof outgoing === 'boolean') {
-    const author = outgoing ? 'Я' : 'Собеседник';
-    blocks.push(header(author, 'tg://user?id=' + (outgoing ? owner : job.peer), outgoing));
-  }
-  blocks.push(
-    paragraph({
-      type: 'marked',
-      text: ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length,
-    }),
-  );
+  const known = ids.length === 1 && typeof outgoing === 'boolean';
+  const title = known
+    ? header(outgoing ? 'Мой профиль' : 'Собеседник', 'tg://user?id=' + (outgoing ? owner : job.peer))
+    : { type: 'heading', size: 4, text: 'Архив' };
+  const blocks = [
+    title,
+    { type: 'divider' },
+    paragraph(ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length),
+  ];
   if (previous && String(job.group).startsWith('-100')) {
     const url = 'https://t.me/c/' + String(job.group).slice(4) + '/' + thread + '/' + previous;
     blocks.push(paragraph(link(ids.length === 1 ? 'Открыть копию' : 'Первая копия', url)));
@@ -82,9 +78,12 @@ export function deletion(job, previous, thread, outgoing, owner) {
       summary: 'ID сообщений',
       blocks: [paragraph(ids.slice(0, 80).join(', ') + (ids.length > 80 ? '…' : ''))],
     });
-  blocks.push({
-    type: 'footer',
-    text: ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))],
-  });
+  blocks.push(
+    { type: 'divider' },
+    {
+      type: 'footer',
+      text: ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))],
+    },
+  );
   return { blocks };
 }
