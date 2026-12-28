@@ -1,50 +1,38 @@
 # Requiem
 
-Experimental Telegram bot running entirely on Telegram Serverless.
+A single-owner Telegram Chat Automation archive for Telegram Serverless. Each selected private conversation goes to a separate topic in a private forum. The owner controls capture from the bot's private chat. The bot never sends a reply on the owner's behalf.
 
-## To-Do dashboard
+**Experimental.** Handler tests use a local SDK double. Live delivery, timing, media reuse and quotas still need a Telegram smoke test. Use a fresh bot and a consenting test contact first.
 
-`/todo` opens a persistent dashboard instead of producing a new bot message for every action.
+## First run
 
-The dashboard:
+1. Create a bot with [BotFather](https://t.me/BotFather). Enable Secretary Mode, allow groups and enable Serverless. Find the **CLI Access Token** under Serverless → CLI Access. Keep this separate from the Bot API token. Never send either token to the bot or commit it.
+2. On Termux use its private home directory. Install Git and Node with `pkg update && pkg install git nodejs-lts`. If npm is missing, install the npm package. On Ubuntu use Bash, Git and Node.js 24 LTS with npm. Node 22.15+ with synchronous module hooks is needed for tests.
+3. From the repository root run `npm ci`, then `npm run setup`. The script runs local tests, logs into Telegram, prints status and asks for PUSH before replacing all deployed modules on the selected bot. Use a fresh bot. No SQLite migration is needed. The CLI stores credentials under the ignored .tgcloud directory.
+4. Send /id privately to the bot after push. Enter your own numeric ID in the terminal and confirm OWNER. Only the authenticated operator can initialize the owner. The first person to message the bot cannot claim it. If setup is interrupted after push, run `npx tgcloud run tasks/owner '{id:123456}'` with your own ID. Repeating the same ID is safe. Changing the ID is deliberately refused.
+5. Send /start. In Telegram Settings → Chat Automation, connect this bot to **one test conversation** after ownership is set. No permissions for sending, deleting, reading receipts, payments or profile changes are needed. Reconnect if the bot was linked before ownership was set.
+6. Create a new private supergroup with topics enabled. Keep only the owner and the bot. Grant the bot administrator access to manage topics. As the group creator, disable anonymous posting for yourself and send /bind in General. Never invite other members or publish an invite link.
+7. In the bot's private chat check the forum ID, tap «Проверить», then «Включить архивирование». This covers **all** conversations selected in Telegram. Use Telegram's own exclusions to limit access. Use /pause to stop new copies. After a connection or membership change, verify and enable again.
 
-- keeps active tasks at the top;
-- moves completed tasks to the bottom and strikes them out;
-- uses colored inline controls: blue **Add task**, green **Complete task**, red **Delete task**;
-- edits the same Telegram message after add / complete / delete operations;
-- stores the dashboard message and UI mode in the Telegram Serverless database.
+No daemon runs on the phone. For later changes use `npx tgcloud status` and `npx tgcloud push`. Check `npx tgcloud webhook` for the handlers and delivery errors. If mismatched, run `npx tgcloud webhook sync` without dropping pending updates. CLI test runs use the real cloud environment.
 
-When **Add task** is pressed, the next text message is consumed as the new task, removed from the chat when possible, and the dashboard is refreshed.
+## Smoke test
 
-When **Complete task** is pressed, the keyboard temporarily becomes a green list of active tasks. Selecting one marks it complete and returns to the dashboard.
+- Exchange one text each way. Check the same topic, direction, time (UTC), formatting and absence of bot replies in the original conversation.
+- Reply to a copied message in the original chat. Edit it twice and delete it. Check appended versions and deletion notice. The notice cannot identify who deleted it.
+- Try a normal photo, voice note, sticker and two-photo album. Allow a few seconds. Check /stats for errors. Media file IDs depend on Telegram permitting reuse from a business context.
+- Pause, send another synthetic message and confirm no copy appears. Test disconnection. Never use real private content to test group membership changes.
 
-When **Delete task** is pressed, the keyboard temporarily becomes a red list of tasks to delete.
+## Data and limits
 
-Commands remain available:
+- Telegram hosts both processing and storage. This is a cloud chat without end-to-end encryption. Archive posts use content protection. Removing the bot or pausing capture leaves old copies accessible. Adding anyone to the group may expose its history even if capture stops. Group checks and sending cannot be atomic.
+- Serverless KV holds owner, connection, forum, topic mappings and aggregate counters until removed. Source-to-archive IDs expire after 30 days from the last successful mapping. Deduplication IDs expire after 48 hours. The last 100 handler timings are approximate under concurrency. /stats counts handled events, including queued work, separately from delivered copies.
+- Normal single posts go directly to Telegram. Album assembly and recoverable delivery failures may buffer normalized text, sender labels, formatting and file IDs in KV for up to five minutes. Tasks carry routing and event IDs. No binary downloads, external HTTP calls or raw update logs. Pausing invalidates pending work. Buffered data expires even if the task fails to run. In-flight requests can still complete.
+- Only use with appropriate permission. Telegram controls the original scope. Individual chat exclusions may not be observable immediately by a queued task. Disconnect or pause the whole bot before changing scope. Do not rely on complete detection of disappearing media. Protected, paid and explicitly ephemeral messages are skipped. There is no view-once recovery feature or history import.
+- Every edit is appended, usually as a reply to the latest known copy. Removal batches show a count and up to 80 IDs, replying to the first if known. No text diff or permanent index. A missing original or out-of-order update can break links. Unsupported content gets a marker. Very long text and captions may omit the heading. Stickers and video notes have no captions. Quoted and forwarded content is labeled, without copying nested source messages.
+- Albums are grouped over a short window. Late items may arrive separately. Delivery is best effort. Lock contention, missing topics and explicit 429s get bounded retries within the buffer lifetime. Ambiguous failures do not trigger blind resends. A crash, quota failure or very busy forum can lose messages. Use /stats and /check. No automatic replay.
+- The owner can unlink the forum from the panel. This disables capture but keeps existing records. Delete archive topics in Telegram to remove copies. Unlinking is not erasure of KV data. This build has no public multi-user onboarding or complete erasure command.
 
-- `/start`, `/help`, `/todo` — open or refresh the dashboard
-- `/add <task>` — add a task directly
-- `/add` — enter add mode
-- `/done <id>` — mark a task completed
-- `/delete <id>` — delete directly
-- `/delete` — enter delete mode
+## Development
 
-## Deploy
-
-The project uses the local `@tgcloud/cli` dependency.
-
-```bash
-npm install
-npx tgcloud login
-npx tgcloud status
-npx tgcloud push
-npx tgcloud migrate
-```
-
-Database schema changes are deployed by `push` but are only applied by the separate `migrate` step.
-
-`.tgcloud/` contains local CLI state and credentials and is gitignored.
-
-## Runtime
-
-Telegram Serverless runs the code in `tgcloud/`. Runtime modules can import only the platform SDK and project-local modules under `tgcloud/`.
+Run `npm test` and `npx tgcloud status`. Test files and setup scripts are local only. See [Serverless](https://core.telegram.org/bots/serverless/), [Bot API](https://core.telegram.org/bots/api) and [Bot Platform terms](https://telegram.org/tos/bot-developers).

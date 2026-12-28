@@ -1,0 +1,243 @@
+import { test, beforeEach } from 'node:test';
+import { registerHooks } from 'node:module';
+import assert from 'node:assert/strict';
+import { values, calls, queue, env, reset, expiry } from './sdk.js';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'sdk')
+      return { shortCircuit: true, url: new URL('./sdk.js', import.meta.url).href };
+    return next(specifier, context);
+  },
+});
+const modules = await Promise.all(
+  [
+    'tasks/owner',
+    'handlers/message',
+    'handlers/callback_query',
+    'handlers/business_connection',
+    'handlers/business_message',
+    'handlers/edited_business_message',
+    'handlers/deleted_business_messages',
+    'tasks/deliver',
+    'handlers/chat_member',
+    'handlers/my_chat_member',
+  ].map(async (name) => (await import('../tgcloud/' + name + '.js')).default),
+);
+const [owner, message, callback, link, receive, edit, remove, deliver, member, self] = modules;
+const profile = { id: 'link', user: { id: 1 }, is_enabled: true };
+const me = { id: 1, type: 'private' },
+  forum = { id: -5, type: 'supergroup' };
+const base = {
+  message_id: 50,
+  chat: { id: 3, type: 'private', first_name: 'Test' },
+  date: 123456,
+  from: { id: 3 },
+  business_connection_id: 'link',
+  text: 'synthetic',
+};
+const ctx = (id) => ({ update: { update_id: id } });
+const click = (data) => callback({ from: me, message: { chat: me, message_id: 7 }, id: 'x', data });
+const config = () => values.get('config');
+const posts = () => calls.filter((c) => c.chat_id < 0 && c.name.startsWith('send'));
+const payloads = () => [...values.keys()].filter((k) => k.startsWith('payload:'));
+const bind = () => message({ from: me, chat: forum, text: '/bind@requiem_test' });
+const start = async () => {
+  await owner({ id: 1 });
+  await link(profile, ctx(1));
+  await bind();
+  await click('enable:' + config().rev);
+  assert.equal(config().active, true);
+};
+beforeEach(reset);
+
+test('ownership comes exclusively from CLI and cannot be replaced', async () => {
+  await message({ chat: me, from: me, text: '/start' });
+  assert.equal(config(), undefined);
+  await owner({ id: 1 });
+  await assert.rejects(owner({ id: 4 }));
+  await link({ ...profile, user: { id: 4 } }, ctx(1));
+  assert.equal(config().connection, undefined);
+  await message({ from: { id: 4 }, chat: forum, text: '/bind' });
+  assert.equal(config().group, undefined);
+});
+test('public or shared forums are refused', async () => {
+  await owner({ id: 1 });
+  env.public = true;
+  await bind();
+  env.public = false;
+  env.size = 3;
+  await bind();
+  assert.equal(config().group, undefined);
+});
+test('stale button cannot reactivate a paused session', async () => {
+  await start();
+  const old = config().rev;
+  await click('pause');
+  await click('enable:' + old);
+  assert.equal(config().active, false);
+});
+test('wrong connections and protected media never reach storage', async () => {
+  await start();
+  await receive({ ...base, business_connection_id: 'other' }, ctx(2));
+  await receive({ ...base, has_protected_content: true }, ctx(3));
+  assert.equal(posts().length, 0);
+  assert.equal(queue.length, 0);
+  assert.ok(!JSON.stringify([...values]).includes(base.text));
+});
+test('one topic, attributed messages, edits, replies and deletion links', async () => {
+  await start();
+  await receive({ ...base, entities: [{ type: 'italic', offset: 0, length: 9 }] }, ctx(2));
+  const id = env.serial;
+  await receive({ ...base, message_id: 51, from: me, reply_to_message: base }, ctx(3));
+  await edit({ ...base, text: 'updated' }, ctx(4));
+  const updated = env.serial;
+  await remove({ ...base, message_ids: [50, 51] }, ctx(5));
+  const [a, b, c, d] = posts();
+  assert.equal(a.text.slice(a.entities[1].offset), 'synthetic');
+  assert.match(b.text, /Я/);
+  assert.equal(b.reply_parameters.message_id, id);
+  assert.equal(c.reply_parameters.message_id, id);
+  assert.equal(d.reply_parameters.message_id, updated);
+  assert.match(d.text, /50, 51/);
+  assert.equal(new Set(posts().map((p) => p.message_thread_id)).size, 1);
+  assert.ok(posts().every((p) => p.protect_content && !p.business_connection_id));
+  assert.ok(!JSON.stringify([...values]).includes('synthetic'));
+});
+test('concurrent duplicate update is written once', async () => {
+  await start();
+  await Promise.all([receive(base, ctx(2)), receive(base, ctx(2))]);
+  assert.equal(posts().length, 1);
+  assert.equal(values.get('stat:duplicates'), 1);
+});
+test('album collects items, sorts and removes short-lived payloads', async () => {
+  await start();
+  for (const id of [51, 50])
+    await receive(
+      { ...base, text: '', message_id: id, media_group_id: '11', photo: [{ file_id: 'file' + id }] },
+      ctx(id),
+    );
+  assert.equal(queue.length, 1);
+  assert.ok(expiry.get('payload:50') > 0 && expiry.get('payload:50') <= 300);
+  assert.ok(!JSON.stringify(queue).includes('file50'));
+  await deliver(queue.shift().job);
+  assert.deepEqual(
+    posts()[0].media.map((m) => m.media),
+    ['file50', 'file51'],
+  );
+  assert.equal(payloads().length, 0);
+});
+test('retry after rate limit carries IDs only and rechecks access', async () => {
+  await start();
+  env.error = { code: 429, parameters: { retry_after: 8 } };
+  await receive(base, ctx(2));
+  assert.equal(queue[0].delay, 8);
+  assert.ok(!JSON.stringify(queue).includes(base.text));
+  env.error = null;
+  await deliver(queue.shift().job);
+  assert.equal(payloads().length, 0);
+  assert.equal(values.get('stat:sent'), 1);
+});
+test('disconnection cancels delivery even after reconnect and enable', async () => {
+  await start();
+  env.error = { code: 429 };
+  await receive(base, ctx(2));
+  await link({ ...profile, is_enabled: false }, ctx(3));
+  await link(profile, ctx(4));
+  await click('enable:' + config().rev);
+  env.error = null;
+  await deliver(queue.shift().job);
+  assert.equal(posts().length, 1);
+  assert.equal(payloads().length, 0);
+});
+test('changes to group membership or live rights stop forwarding', async () => {
+  await start();
+  env.size = 3;
+  await receive(base, ctx(2));
+  assert.equal(config().active, false);
+  env.size = 2;
+  for (const handler of [member, self]) {
+    await click('enable:' + config().rev);
+    await handler({ chat: forum });
+    assert.equal(config().active, false);
+  }
+  await click('enable:' + config().rev);
+  env.valid = false;
+  await receive(base, ctx(3));
+  assert.equal(posts().length, 0);
+  assert.equal(queue.length, 0);
+});
+test('media is resent using file IDs, unknown content marked', async () => {
+  await start();
+  const kinds = ['photo', 'animation', 'voice', 'audio', 'video', 'document', 'sticker', 'video_note'];
+  for (const [i, k] of kinds.entries()) {
+    const file = { file_id: 'id' + i };
+    await receive(
+      { ...base, message_id: i + 1, text: '', [k]: k === 'photo' ? [file] : file },
+      ctx(i + 2),
+    );
+    assert.equal(posts().at(-1)[k], file.file_id);
+  }
+  await receive({ ...base, text: '' }, ctx(99));
+  assert.match(posts().at(-1).text, /не поддерживается/);
+});
+test('unknown outcome does not trigger a blind resend', async () => {
+  await start();
+  env.error = { code: 500 };
+  await receive(base, ctx(2));
+  assert.equal(queue.length, 0);
+  assert.equal(values.get('stat:failed'), 1);
+});
+test('private panel can fall back to plain text', async () => {
+  await owner({ id: 1 });
+  env.rich = false;
+  await message({ from: me, chat: me, text: '/stats' });
+  assert.match(calls.at(-1).text, /Получено событий/);
+});
+
+test('two chats with the same message ID have independent topics and links', async () => {
+  await start();
+  await receive(base, ctx(2));
+  const first = env.serial;
+  await receive({ ...base, chat: { ...base.chat, id: 7 } }, ctx(3));
+  await remove({ ...base, message_ids: [50] }, ctx(4));
+  const [a, b, d] = posts();
+  assert.notEqual(a.message_thread_id, b.message_thread_id);
+  assert.equal(d.reply_parameters.message_id, first);
+});
+
+test('missing topic is recreated and the failed message retried once available', async () => {
+  await start();
+  env.error = { code: 400, description: 'message thread not found' };
+  await receive(base, ctx(2));
+  assert.equal(queue.length, 1);
+  env.error = null;
+  await deliver(queue.shift().job);
+  assert.notEqual(posts()[0].message_thread_id, posts()[1].message_thread_id);
+  assert.equal(values.get('stat:sent'), 1);
+});
+
+test('retry budget stays bounded and terminal throttling clears the buffer', async () => {
+  await start();
+  env.error = { code: 429 };
+  await receive(base, ctx(2));
+  for (let i = 0; i < 4; i++) await deliver(queue.shift().job);
+  assert.equal(queue.length, 0);
+  assert.equal(values.get('stat:failed'), 1);
+  assert.equal(payloads().length, 0);
+});
+
+test('concurrent first messages create only one topic', async () => {
+  await start();
+  await Promise.all([receive(base, ctx(2)), receive({ ...base, message_id: 51 }, ctx(3))]);
+  if (queue.length) await deliver(queue.shift().job);
+  assert.equal(calls.filter((c) => c.name === 'createForumTopic').length, 1);
+  assert.equal(posts().length, 2);
+});
+
+test('unmapped deletions do not schedule phantom retries', async () => {
+  await start();
+  await remove({ ...base, message_ids: [1] }, ctx(2));
+  assert.equal(queue.length, 0);
+  assert.equal(posts().length, 0);
+});

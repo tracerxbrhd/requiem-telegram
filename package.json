@@ -1,12 +1,17 @@
 {
   "name": "requiem-telegram",
   "private": true,
-  "devDependencies": {
-    "@tgcloud/cli": "^0.2.0"
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
   },
   "scripts": {
-    "deploy": "tgcloud push",
+    "test": "node --test test/*.test.js",
     "status": "tgcloud status",
-    "run": "tgcloud run"
+    "deploy": "tgcloud push",
+    "setup": "bash scripts/setup.sh"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "0.3.0"
   }
 }
