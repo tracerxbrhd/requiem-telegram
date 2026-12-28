@@ -19,13 +19,16 @@ export function normalize(m, owner, edit) {
   const outgoing = m.from?.id === owner || !!m.sender_business_bot;
   const title = label(m.chat);
   const timestamp = m.edit_date || m.date;
-  const author = outgoing ? 'Я' : label(m.from?.first_name ? m.from : m.chat);
-  const authorId = outgoing ? owner : m.chat.id;
-  const username = outgoing
-    ? m.from?.id === owner && m.from.username
-    : m.chat.username || m.from?.username;
+  // The business chat identifies the other party even on outgoing messages.
+  const authorId = outgoing ? owner : m.from?.id || m.chat.id;
+  const sender = m.from?.id === authorId ? m.from : null;
+  const peer = m.chat.id === authorId ? m.chat : null;
+  const author = outgoing ? 'Я' : label(sender?.first_name ? sender : peer || sender);
+  const username = sender?.username || peer?.username;
   const profile =
-    username && /^[a-z0-9_]+$/i.test(username) ? 'https://t.me/' + username : 'tg://user?id=' + authorId;
+    username && /^[a-z0-9_]+$/i.test(username)
+      ? 'https://t.me/' + username + '?profile'
+      : 'tg://user?id=' + authorId;
   const tags = [edit && 'Изменено', m.forward_origin && 'Переслано', m.quote && 'Цитата'].filter(
     Boolean,
   );
@@ -54,11 +57,8 @@ export function normalize(m, owner, edit) {
 
 function formatted(item) {
   if (!item.profile) return { text: item.prefix + '\n' + item.text, entities: [] };
-  const arrow = item.outgoing ? '↗  ' : '↙  ';
-  const heading = arrow + [item.author, ...item.tags].join(' · ');
-  const entities = [
-    { type: 'text_link', url: item.profile, offset: arrow.length, length: item.author.length },
-  ];
+  const heading = [item.author, ...item.tags].join(' · ');
+  const entities = [{ type: 'text_link', url: item.profile, offset: 0, length: item.author.length }];
   const lines = [heading];
   if (item.text) {
     const shift = heading.length + 1;

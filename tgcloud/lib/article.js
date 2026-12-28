@@ -2,7 +2,6 @@ import { stamp } from './format.js';
 
 const paragraph = (text) => ({ type: 'paragraph', text });
 const link = (text, url) => ({ type: 'url', text, url });
-const bold = (text) => ({ type: 'bold', text });
 const date = (unix_time) => ({
   type: 'date_time',
   unix_time,
@@ -39,27 +38,14 @@ function body({ text, entities }) {
   });
 }
 
-function header(author, outgoing, tags = []) {
-  const name = bold(author);
-  const text = outgoing ? [name, '  ↗'] : ['↙  ', name];
-  const cells = [{ text, align: outgoing ? 'right' : 'left', valign: 'middle', is_header: true }];
-  if (tags.length) {
-    const status = {
-      text: { type: 'marked', text: tags.join(' · ') },
-      align: outgoing ? 'left' : 'right',
-      valign: 'middle',
-    };
-    if (outgoing) cells.unshift(status);
-    else cells.push(status);
-  }
-  return { type: 'table', is_compact: true, cells: [cells] };
+function header(text, url, outgoing) {
+  const button = { text, url };
+  if (!outgoing) button.style = 'primary';
+  return { type: 'buttons', align: outgoing ? 'right' : 'left', buttons: [button] };
 }
 
 export function article(item, owner) {
-  const blocks = [
-    header(link(item.author, item.profile), item.authorId === owner, item.tags),
-    { type: 'divider' },
-  ];
+  const blocks = [header(item.author, item.profile, item.authorId === owner)];
   if (item.kind && item.file) {
     const type = item.kind === 'voice' ? 'voice_note' : item.kind;
     const media = { type, media: item.file };
@@ -67,7 +53,9 @@ export function article(item, owner) {
     blocks.push({ type, [type]: media });
   } else if (!item.text) blocks.push(paragraph('Тип сообщения не поддерживается.'));
   if (item.text) blocks.push(paragraph(body(item)));
-  blocks.push({ type: 'footer', text: date(item.timestamp) });
+  const footer = [date(item.timestamp)];
+  if (item.tags.length) footer.push(' · ', { type: 'italic', text: item.tags.join(' · ') });
+  blocks.push({ type: 'footer', text: footer });
   return { blocks };
 }
 
@@ -76,16 +64,14 @@ export function deletion(job, previous, thread, outgoing, owner) {
   const blocks = [];
   if (ids.length === 1 && typeof outgoing === 'boolean') {
     const author = outgoing ? 'Я' : 'Собеседник';
-    blocks.push(
-      header(link(author, 'tg://user?id=' + (outgoing ? owner : job.peer)), outgoing, ['Удалено']),
-    );
-  } else
-    blocks.push({
-      type: 'heading',
-      size: 4,
+    blocks.push(header(author, 'tg://user?id=' + (outgoing ? owner : job.peer), outgoing));
+  }
+  blocks.push(
+    paragraph({
+      type: 'marked',
       text: ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length,
-    });
-  blocks.push({ type: 'divider' });
+    }),
+  );
   if (previous && String(job.group).startsWith('-100')) {
     const url = 'https://t.me/c/' + String(job.group).slice(4) + '/' + thread + '/' + previous;
     blocks.push(paragraph(link(ids.length === 1 ? 'Открыть копию' : 'Первая копия', url)));

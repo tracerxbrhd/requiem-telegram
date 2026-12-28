@@ -94,7 +94,7 @@ test('one topic, attributed messages, edits, replies and deletion links', async 
   const updated = env.serial;
   await remove({ ...base, message_ids: [50, 51] }, ctx(5));
   const [a, b, c, d] = posts();
-  assert.deepEqual(a.rich_message.blocks[2].text, [{ type: 'italic', text: 'synthetic' }]);
+  assert.deepEqual(a.rich_message.blocks[1].text, [{ type: 'italic', text: 'synthetic' }]);
   assert.match(JSON.stringify(b.rich_message), /Я/);
   assert.match(JSON.stringify(c.rich_message), /Изменено/);
   assert.equal(b.reply_parameters.message_id, id);
@@ -180,7 +180,7 @@ test('media is resent using file IDs, unknown content marked', async () => {
     const post = posts().at(-1);
     const type = k === 'voice' ? 'voice_note' : k;
     if (['sticker', 'video_note'].includes(k)) assert.equal(post[k], file.file_id);
-    else assert.equal(post.rich_message.blocks[2][type].media, file.file_id);
+    else assert.equal(post.rich_message.blocks[1][type].media, file.file_id);
   }
   await receive({ ...base, text: '' }, ctx(99));
   assert.match(JSON.stringify(posts().at(-1).rich_message), /не поддерживается/);
@@ -246,7 +246,7 @@ test('unmapped deletions do not schedule phantom retries', async () => {
   assert.equal(posts().length, 0);
 });
 
-test('consecutive messages use directional author headers, dividers and localized footers', async () => {
+test('consecutive messages use native author buttons and localized footers', async () => {
   await start();
   await receive(
     { ...base, chat: { ...base.chat, username: 'example' }, text: '<tg-button> & 🐈' },
@@ -258,16 +258,16 @@ test('consecutive messages use directional author headers, dividers and localize
   for (const blocks of [a, b, c])
     assert.deepEqual(
       blocks.map((b) => b.type),
-      ['table', 'divider', 'paragraph', 'footer'],
+      ['buttons', 'paragraph', 'footer'],
     );
-  assert.equal(a[2].text[0], '<tg-button> & 🐈');
-  assert.equal(a[0].cells[0][0].text[1].text.url, 'https://t.me/example');
-  assert.equal(a[0].cells[0][0].align, 'left');
-  assert.equal(a[3].text.unix_time, base.date);
-  assert.equal(b[0].cells[0][0].align, 'right');
-  assert.equal(b[0].cells[0][0].text[0].text.text, 'Я');
-  assert.equal(c[3].text.unix_time, base.date + 60);
-  assert.equal(c[0].cells[0][1].text.text, 'Изменено');
+  assert.equal(a[1].text[0], '<tg-button> & 🐈');
+  assert.equal(a[0].buttons[0].url, 'https://t.me/example?profile');
+  assert.equal(a[0].align, 'left');
+  assert.equal(a[2].text[0].unix_time, base.date);
+  assert.equal(b[0].align, 'right');
+  assert.deepEqual(b[0].buttons[0], { text: 'Я', url: 'tg://user?id=1' });
+  assert.equal(c[2].text[0].unix_time, base.date + 60);
+  assert.equal(c[2].text[2].text, 'Изменено');
   assert.ok(!calls.some((c) => c.name === 'getUserProfilePhotos'));
 });
 
@@ -341,6 +341,41 @@ test('single deletion keeps identity above the notice time', async () => {
   await remove({ ...base, message_ids: [50] }, ctx(3));
   const blocks = posts().at(-1).rich_message.blocks;
   assert.match(JSON.stringify(blocks[0]), /tg:\/\/user/);
-  assert.match(JSON.stringify(blocks[0]), /Удалено/);
+  assert.match(JSON.stringify(blocks[1]), /удалено/);
   assert.equal(blocks.at(-1).type, 'footer');
+});
+
+test('profile target follows the actual sender across incoming, owner and automated messages', async () => {
+  await start();
+  const chat = { ...base.chat, username: 'peer' };
+  await receive({ ...base, chat, from: { id: 3, username: 'actual', first_name: 'A' } }, ctx(2));
+  await receive({ ...base, chat, from: { id: 1, username: 'owner' } }, ctx(3));
+  await receive(
+    { ...base, chat, from: { id: 8, username: 'bot' }, sender_business_bot: { id: 8 } },
+    ctx(4),
+  );
+  const links = posts().map((p) => p.rich_message.blocks[0].buttons[0].url);
+  assert.deepEqual(links, [
+    'https://t.me/actual?profile',
+    'https://t.me/owner?profile',
+    'tg://user?id=1',
+  ]);
+});
+test('native captions preserve the profile link with non-BMP names', async () => {
+  await start();
+  env.rich = false;
+  await receive(
+    {
+      ...base,
+      from: { id: 3, username: 'person', first_name: '🌙 Луна' },
+      text: '',
+      photo: [{ file_id: 'p' }],
+      caption: 'photo',
+    },
+    ctx(2),
+  );
+  const sent = posts().at(-1);
+  const e = sent.caption_entities[0];
+  assert.equal(sent.caption.slice(e.offset, e.offset + e.length), '🌙 Луна');
+  assert.equal(e.url, 'https://t.me/person?profile');
 });
