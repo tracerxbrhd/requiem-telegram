@@ -1,6 +1,6 @@
 import { api, kv } from 'sdk';
 import { read, guard, topicKey, count } from './state.js';
-import { article, deletion, portrait } from './article.js';
+import { article, deletion } from './article.js';
 import { request, asMedia } from './format.js';
 
 const retention = { ttl: 30 * 86400 };
@@ -63,13 +63,9 @@ export async function publish(c, job, items) {
   }
   // Keep native albums, round videos and stickers. Old retry payloads lack article metadata.
   const rich = first?.authorId && items.length === 1 && !['sticker', 'video_note'].includes(first.kind);
-  const file = rich ? await portrait(first.authorId) : '';
   const variants = [];
   if (job.deleted) variants.push(deletion(job, prev, thread, record?.outgoing));
-  if (rich) {
-    if (file) variants.push(article(first, file));
-    variants.push(article(first, ''));
-  }
+  if (rich) variants.push(article(first));
   let result;
   try {
     for (const variant of [...variants, null]) {

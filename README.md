@@ -1,6 +1,6 @@
 # Requiem
 
-A single-owner Telegram Chat Automation archive for Telegram Serverless. Each selected private conversation goes to a separate topic in a private forum. The owner controls capture from the bot's private chat. The bot never sends a reply on the owner's behalf.
+A personal Telegram Serverless assistant. Its first module archives selected Chat Automation conversations. Each selected private conversation goes to a separate topic in a private forum. The owner controls capture from the bot's private chat. The bot never sends a reply on the owner's behalf.
 
 **Experimental.** Handler tests use a local SDK double. Live delivery, timing, media reuse and quotas still need a Telegram smoke test. Use a fresh bot and a consenting test contact first.
 
@@ -12,15 +12,15 @@ A single-owner Telegram Chat Automation archive for Telegram Serverless. Each se
 4. Send /id privately to the bot after push. Enter your own numeric ID in the terminal and confirm OWNER. Only the authenticated operator can initialize the owner. The first person to message the bot cannot claim it. If setup is interrupted after push, run `npx tgcloud run tasks/owner '{id:123456}'` with your own ID. Repeating the same ID is safe. Changing the ID is deliberately refused.
 5. Send /start. In Telegram Settings → Chat Automation, connect this bot to **one test conversation** after ownership is set. No permissions for sending, deleting, reading receipts, payments or profile changes are needed. Reconnect if the bot was linked before ownership was set.
 6. Create a new private supergroup with topics enabled. Keep only the owner and the bot. Grant the bot administrator access to manage topics. As the group creator, disable anonymous posting for yourself and send /bind in General. Never invite other members or publish an invite link.
-7. In the bot's private chat check the forum ID, tap «Архив» → «Проверить доступ», then go back and tap «Включить запись». This covers **all** conversations selected in Telegram. Use Telegram's own exclusions to limit access. Use /pause to stop new copies. After a connection or membership change, verify and enable again.
+7. In the bot's private chat check the forum ID, tap «Архив» → «Форум» → «Проверить доступ», then go back and tap «Включить запись». This covers **all** conversations selected in Telegram. Use Telegram's own exclusions to limit access. Use /pause to stop new copies. After a connection or membership change, verify and enable again.
 
 No daemon runs on the phone. For later changes use `npx tgcloud status` and `npx tgcloud push`. Check `npx tgcloud webhook` for the handlers and delivery errors. If mismatched, run `npx tgcloud webhook sync` without dropping pending updates. CLI test runs use the real cloud environment.
 
 ## Article view
 
-Text and supported individual media use structured Rich Messages. The author links to their Telegram profile when privacy settings allow it. Expand the date row to see the smallest accessible profile photo. Its displayed size depends on the client. Telegram cache holds a photo file ID or a negative lookup for five minutes. The embedded photo remains in the forum copy. Albums, stickers and round videos retain native delivery. Explicit formatting rejections fall back to simpler messages.
+Text and supported individual media use structured Rich Messages. The author links to their Telegram profile when privacy settings allow it. Each post starts with the content and ends with a compact author and time signature. Profile photos are never requested. Albums, stickers and round videos retain native delivery. Explicit formatting rejections fall back to simpler messages.
 
-The panel separates archive settings and statistics. Use /start to refresh after upgrading. Existing archive posts are unchanged. Old numeric message mappings still work. New mappings also record direction for single deletion notices. The deletion timestamp is when the notification was received.
+The home panel opens modules and profile controls. Use /profile for connection status and /archive for capture, forum settings and statistics. Use /start to refresh after upgrading. Existing archive posts are unchanged. Old numeric message mappings still work. New mappings also record direction for single deletion notices. The deletion timestamp is when the notification was received.
 
 ## Smoke test
 

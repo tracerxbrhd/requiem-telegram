@@ -2,7 +2,15 @@ import { api, kv } from 'sdk';
 import { read, change, safeGroup, validConnection } from './state.js';
 
 const button = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
-const back = button('‹ Назад', 'home');
+const home = button('‹ Requiem', 'home');
+const archive = button('‹ Архив', 'archive');
+const modules = [
+  {
+    title: 'Архив',
+    page: 'archive',
+    status: (c) => (c.active ? 'Запись' : c.group && c.connection ? 'Пауза' : 'Настроить'),
+  },
+];
 
 async function metrics() {
   const keys = [
@@ -48,13 +56,13 @@ async function screen(c, action) {
   if (action === 'stats') {
     const rows = await metrics();
     return [
-      'Статистика',
+      'Архив · Статистика',
       '<table compact>' +
         rows
           .map(([k, v]) => '<tr><td>' + k + '</td><td align="right"><b>' + v + '</b></td></tr>')
           .join('') +
         '</table><footer>P95 и пик · последние 100 замеров</footer>',
-      [[back, button('Обновить', 'stats')]],
+      [[archive, button('Обновить', 'stats')]],
       rows.map((r) => r.join(' · ')).join('\n'),
     ];
   }
@@ -62,45 +70,78 @@ async function screen(c, action) {
     return [
       'Отвязать форум?',
       '<p>Запись остановится. Копии останутся.</p>',
-      [[back, button('Отвязать', 'detach:' + c.rev, 'danger')]],
+      [[button('Отмена', 'settings'), button('Отвязать', 'detach:' + c.rev, 'danger')]],
     ];
-  if (action === 'settings' || action === 'check') {
-    const keyboard = [[button('Проверить доступ', 'check')]];
-    if (c.group) keyboard.push([button('Отвязать форум', 'unlink')]);
-    keyboard.push([back]);
+  if (action === 'profile' || action === 'verify') {
     return [
-      'Архив',
-      '<p>Профиль · ' +
-        (c.connection ? 'подключён' : 'отключён') +
-        '</p><p>Форум · ' +
-        (c.group || 'не выбран') +
-        '</p>' +
-        '<details><summary>Хранение</summary><p>Копии остаются в форуме. Буфер до 5 минут, связи до 30 дней.</p></details>',
+      'Профиль',
+      c.connection
+        ? '<p>Подключён</p><footer>Ответы от твоего имени ' +
+          (c.reply ? 'разрешены' : 'отключены') +
+          '</footer>'
+        : '<p>Telegram → Настройки → Автоматизация чатов</p>',
+      [c.connection ? [home, button('Проверить', 'verify')] : [home]],
+    ];
+  }
+  if (action === 'settings' || action === 'check') {
+    const keyboard = [];
+    if (c.group)
+      keyboard.push([button('Проверить доступ', 'check')], [button('Отвязать форум', 'unlink')]);
+    keyboard.push([archive]);
+    return [
+      'Архив · Форум',
+      (c.group
+        ? '<p>Форум <code>' + c.group + '</code></p>'
+        : '<p>Создай закрытый форум на двоих. Дай боту управление темами и отправь /bind.</p>') +
+        '<footer>Копии остаются в форуме. Буфер до 5 минут, связи до 30 дней.</footer>',
       keyboard,
     ];
   }
-  const keyboard = [];
-  if (c.active) keyboard.push([button('Приостановить', 'pause')]);
-  else if (ready) keyboard.push([button('Включить запись', 'enable:' + c.rev, 'success')]);
-  keyboard.push([button('Архив', 'settings'), button('Статистика', 'stats')]);
-  const status = c.active ? 'Идёт запись' : ready ? 'На паузе' : 'Настройка';
-  const hint = !c.connection
-    ? 'Подключи профиль в «Автоматизации чатов».'
-    : !c.group
-      ? 'В закрытом форуме на двоих дай боту управление темами и отправь /bind.'
-      : !c.active
-        ? 'Все выбранные чаты → форум ' + c.group
-        : '';
+  if (
+    action === 'archive' ||
+    action === 'pause' ||
+    action.startsWith('enable:') ||
+    action.startsWith('detach:')
+  ) {
+    const keyboard = [];
+    if (c.active) keyboard.push([button('Приостановить', 'pause')]);
+    else if (ready) keyboard.push([button('Включить запись', 'enable:' + c.rev, 'success')]);
+    else if (!c.connection) keyboard.push([button('Подключить профиль', 'profile')]);
+    keyboard.push(
+      [button(c.group ? 'Форум' : 'Настроить форум', 'settings'), button('Статистика', 'stats')],
+      [home],
+    );
+    const status = c.active
+      ? 'Идёт запись'
+      : !c.connection
+        ? 'Нужен профиль'
+        : !c.group
+          ? 'Выбери форум'
+          : 'На паузе';
+    return [
+      'Архив',
+      '<p>' +
+        status +
+        '</p>' +
+        (!c.active && ready ? '<footer>Все выбранные чаты → ' + c.group + '</footer>' : ''),
+      keyboard,
+    ];
+  }
   return [
     'Requiem',
-    '<p><b>' + status + '</b></p>' + (hint ? '<footer>' + hint + '</footer>' : ''),
-    keyboard,
+    '<footer>' + (c.connection ? 'Профиль подключён' : 'Профиль не подключён') + '</footer>',
+    [
+      ...modules.map((m) => [button(m.title + '  ·  ' + m.status(c), m.page)]),
+      [button(c.connection ? 'Профиль' : 'Подключить профиль', 'profile')],
+    ],
   ];
 }
 
 export async function panel(c, action = 'home', messageId) {
   let note = '';
   try {
+    if (action === 'verify')
+      note = (await validConnection(c)) ? 'Связь подтверждена' : 'Переподключи профиль.';
     if (action === 'pause') c = await change(c, {});
     if (action === 'detach:' + c.rev) c = await change(c, { group: 0 });
     if (action === 'check' || action === 'enable:' + c.rev) {

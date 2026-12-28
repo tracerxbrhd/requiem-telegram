@@ -8,7 +8,6 @@ const types = {
   document: 'Document',
   sticker: 'Sticker',
 };
-const colors = ['🔵', '🟢', '🟠', '🟡', '🔴', '⚪'];
 const label = (u) =>
   [u.first_name, u.last_name]
     .filter(Boolean)
@@ -17,9 +16,8 @@ const label = (u) =>
     .slice(0, 64) || String(u.id);
 
 export function normalize(m, owner, edit) {
-  const color = colors[m.chat.id % colors.length];
   const outgoing = m.from?.id === owner || !!m.sender_business_bot;
-  const title = color + ' ' + label(m.chat);
+  const title = label(m.chat);
   const timestamp = m.edit_date || m.date;
   const author = outgoing ? 'Я' : label(m.from?.first_name ? m.from : m.chat);
   const authorId = outgoing ? owner : m.chat.id;
@@ -54,17 +52,16 @@ export function normalize(m, owner, edit) {
 }
 
 function formatted(item) {
-  const heading = item.prefix + '\n';
-  const entities = item.entities.map((e) => ({ ...e, offset: e.offset + heading.length }));
-  return {
-    text: heading + item.text,
-    entities: [
-      ...(item.profile
-        ? [{ type: 'text_link', url: item.profile, offset: 0, length: item.author.length }]
-        : []),
-      ...entities,
-    ],
-  };
+  const content = item.text ? item.text + '\n' : '';
+  const entities = [...item.entities];
+  if (item.profile)
+    entities.push({
+      type: 'text_link',
+      url: item.profile,
+      offset: content.length,
+      length: item.author.length,
+    });
+  return { text: content + item.prefix, entities };
 }
 
 export function asMedia(item) {
@@ -82,7 +79,7 @@ export function request(item) {
   if (!item.file || !item.kind) {
     const body = formatted(item);
     const params = !item.text
-      ? { text: item.prefix + '\nТип сообщения не поддерживается.' }
+      ? { text: 'Тип сообщения не поддерживается.\n' + item.prefix }
       : body.text.length > 4096
         ? { text: item.text, entities: item.entities }
         : body;
@@ -110,7 +107,7 @@ export function stamp(seconds) {
     '.' +
     iso.slice(0, 4) +
     ' · ' +
-    iso.slice(11, 19) +
+    iso.slice(11, 16) +
     ' UTC+4'
   );
 }

@@ -1,4 +1,3 @@
-import { api, cache } from 'sdk';
 import { stamp } from './format.js';
 
 const paragraph = (text) => ({ type: 'paragraph', text });
@@ -7,24 +6,9 @@ const bold = (text) => ({ type: 'bold', text });
 const date = (unix_time) => ({
   type: 'date_time',
   unix_time,
-  date_time_format: 'dT',
+  date_time_format: 'dt',
   text: stamp(unix_time),
 });
-
-export async function portrait(id) {
-  const key = 'portrait:' + id;
-  try {
-    const saved = await cache.get(key);
-    if (saved != null) return saved;
-    const result = await api.getUserProfilePhotos({ user_id: id, limit: 1 });
-    const sizes = result.photos?.[0] || [];
-    const file = sizes.slice().sort((a, b) => a.width - b.width)[0]?.file_id || '';
-    await cache.set(key, file, { ttl: 300 }).catch(() => {});
-    return file;
-  } catch {
-    return '';
-  }
-}
 
 // Telegram entity offsets are UTF-16 indices, as are JS string slices.
 // Build nested RichText without ever interpreting user strings as article markup.
@@ -55,10 +39,8 @@ function body({ text, entities }) {
   });
 }
 
-export function article(item, file) {
-  const blocks = [
-    paragraph([bold(link(item.author, item.profile)), ...item.tags.map((tag) => '  ·  ' + tag)]),
-  ];
+export function article(item) {
+  const blocks = [];
   if (item.kind && item.file) {
     const type = item.kind === 'voice' ? 'voice_note' : item.kind;
     const media = { type, media: item.file };
@@ -66,37 +48,29 @@ export function article(item, file) {
     blocks.push({ type, [type]: media });
   } else if (!item.text) blocks.push(paragraph('Тип сообщения не поддерживается.'));
   if (item.text) blocks.push(paragraph(body(item)));
-  const time = date(item.timestamp);
-  if (file)
-    blocks.push({
-      type: 'details',
-      summary: [time, '   ·   Фото'],
-      blocks: [{ type: 'photo', photo: { type: 'photo', media: file } }],
-    });
-  else blocks.push({ type: 'footer', text: time });
+  const signature = [link(item.author, item.profile), ' · ', date(item.timestamp)];
+  for (const tag of item.tags) signature.push(' · ', tag);
+  blocks.push({ type: 'footer', text: signature });
   return { blocks };
 }
 
 export function deletion(job, previous, thread, outgoing) {
   const ids = job.deleted;
   const title = ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length;
-  const blocks = [paragraph(bold(title))];
-  if (ids.length === 1 && outgoing === false)
-    blocks.push(paragraph(link('Собеседник', 'tg://user?id=' + job.peer)));
-  if (ids.length === 1 && outgoing === true) blocks.push(paragraph('Моё сообщение'));
+  const line = [bold(title)];
   if (previous && String(job.group).startsWith('-100')) {
     const url = 'https://t.me/c/' + String(job.group).slice(4) + '/' + thread + '/' + previous;
-    blocks.push(paragraph(link(ids.length === 1 ? 'Открыть копию' : 'Первая копия', url)));
+    line.push(' · ', link(ids.length === 1 ? 'Копия' : 'Первая копия', url));
   }
-  if (ids.length > 1 || !previous)
+  const footer = ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))];
+  if (ids.length === 1 && outgoing !== undefined)
+    footer.push(' · ', outgoing ? 'Моё' : link('Входящее', 'tg://user?id=' + job.peer));
+  const blocks = [paragraph(line), { type: 'footer', text: footer }];
+  if (ids.length > 1)
     blocks.push({
       type: 'details',
       summary: 'ID сообщений',
       blocks: [paragraph(ids.slice(0, 80).join(', ') + (ids.length > 80 ? '…' : ''))],
     });
-  blocks.push({
-    type: 'footer',
-    text: ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))],
-  });
   return { blocks };
 }

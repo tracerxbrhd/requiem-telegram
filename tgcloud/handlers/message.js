@@ -17,12 +17,14 @@ export default async function (m) {
         chat_id: c.owner,
         text: 'Нужен закрытый форум. Только ты (создатель) и бот с правом управления темами.',
       });
-    return panel(await change(c, { group: m.chat.id }));
+    return panel(await change(c, { group: m.chat.id }), 'archive');
   }
   if (!privateChat) return;
   const pages = {
     '/start': 'home',
     '/help': 'home',
+    '/archive': 'archive',
+    '/profile': 'profile',
     '/stats': 'stats',
     '/pause': 'pause',
     '/check': 'check',

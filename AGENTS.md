@@ -1,6 +1,6 @@
 # Requiem
 
-Single-owner archive on Telegram Serverless. Keep source and technical documentation in English and the bot interface in Russian.
+Single-owner assistant on Telegram Serverless. Keep archive actions inside the archive module. Keep source and technical documentation in English and the bot interface in Russian.
 
 - Read README.md and the relevant Telegram Serverless and Bot API references before changing event handling.
 - Deployable JavaScript lives under tgcloud/. Use SDK imports and relative modules with explicit .js extensions. Keep npm packages, Node APIs and shell tooling outside the deployed runtime.
