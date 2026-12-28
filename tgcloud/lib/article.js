@@ -39,8 +39,27 @@ function body({ text, entities }) {
   });
 }
 
-export function article(item) {
-  const blocks = [];
+function header(author, outgoing, tags = []) {
+  const name = bold(author);
+  const text = outgoing ? [name, '  ↗'] : ['↙  ', name];
+  const cells = [{ text, align: outgoing ? 'right' : 'left', valign: 'middle', is_header: true }];
+  if (tags.length) {
+    const status = {
+      text: { type: 'marked', text: tags.join(' · ') },
+      align: outgoing ? 'left' : 'right',
+      valign: 'middle',
+    };
+    if (outgoing) cells.unshift(status);
+    else cells.push(status);
+  }
+  return { type: 'table', is_compact: true, cells: [cells] };
+}
+
+export function article(item, owner) {
+  const blocks = [
+    header(link(item.author, item.profile), item.authorId === owner, item.tags),
+    { type: 'divider' },
+  ];
   if (item.kind && item.file) {
     const type = item.kind === 'voice' ? 'voice_note' : item.kind;
     const media = { type, media: item.file };
@@ -48,29 +67,38 @@ export function article(item) {
     blocks.push({ type, [type]: media });
   } else if (!item.text) blocks.push(paragraph('Тип сообщения не поддерживается.'));
   if (item.text) blocks.push(paragraph(body(item)));
-  const signature = [link(item.author, item.profile), ' · ', date(item.timestamp)];
-  for (const tag of item.tags) signature.push(' · ', tag);
-  blocks.push({ type: 'footer', text: signature });
+  blocks.push({ type: 'footer', text: date(item.timestamp) });
   return { blocks };
 }
 
-export function deletion(job, previous, thread, outgoing) {
+export function deletion(job, previous, thread, outgoing, owner) {
   const ids = job.deleted;
-  const title = ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length;
-  const line = [bold(title)];
+  const blocks = [];
+  if (ids.length === 1 && typeof outgoing === 'boolean') {
+    const author = outgoing ? 'Я' : 'Собеседник';
+    blocks.push(
+      header(link(author, 'tg://user?id=' + (outgoing ? owner : job.peer)), outgoing, ['Удалено']),
+    );
+  } else
+    blocks.push({
+      type: 'heading',
+      size: 4,
+      text: ids.length === 1 ? 'Сообщение удалено' : 'Удалено сообщений · ' + ids.length,
+    });
+  blocks.push({ type: 'divider' });
   if (previous && String(job.group).startsWith('-100')) {
     const url = 'https://t.me/c/' + String(job.group).slice(4) + '/' + thread + '/' + previous;
-    line.push(' · ', link(ids.length === 1 ? 'Копия' : 'Первая копия', url));
-  }
-  const footer = ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))];
-  if (ids.length === 1 && outgoing !== undefined)
-    footer.push(' · ', outgoing ? 'Моё' : link('Входящее', 'tg://user?id=' + job.peer));
-  const blocks = [paragraph(line), { type: 'footer', text: footer }];
+    blocks.push(paragraph(link(ids.length === 1 ? 'Открыть копию' : 'Первая копия', url)));
+  } else if (!previous) blocks.push(paragraph('Копия не найдена'));
   if (ids.length > 1)
     blocks.push({
       type: 'details',
       summary: 'ID сообщений',
       blocks: [paragraph(ids.slice(0, 80).join(', ') + (ids.length > 80 ? '…' : ''))],
     });
+  blocks.push({
+    type: 'footer',
+    text: ['Замечено · ', date(job.observed || Math.floor(Date.now() / 1000))],
+  });
   return { blocks };
 }

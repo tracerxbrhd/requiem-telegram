@@ -29,13 +29,14 @@ export function normalize(m, owner, edit) {
   const tags = [edit && 'Изменено', m.forward_origin && 'Переслано', m.quote && 'Цитата'].filter(
     Boolean,
   );
-  const prefix = [author, ...tags, stamp(timestamp)].join(' · ');
+  const prefix = [author, ...tags].join(' · ');
   const kind = Object.keys(types).find((k) => m[k]);
   const media = kind === 'photo' ? m.photo.at(-1) : m[kind];
   return {
     id: m.message_id,
     title,
     prefix,
+    outgoing,
     author,
     authorId,
     profile,
@@ -52,16 +53,20 @@ export function normalize(m, owner, edit) {
 }
 
 function formatted(item) {
-  const content = item.text ? item.text + '\n' : '';
-  const entities = [...item.entities];
-  if (item.profile)
-    entities.push({
-      type: 'text_link',
-      url: item.profile,
-      offset: content.length,
-      length: item.author.length,
-    });
-  return { text: content + item.prefix, entities };
+  if (!item.profile) return { text: item.prefix + '\n' + item.text, entities: [] };
+  const arrow = item.outgoing ? '↗  ' : '↙  ';
+  const heading = arrow + [item.author, ...item.tags].join(' · ');
+  const entities = [
+    { type: 'text_link', url: item.profile, offset: arrow.length, length: item.author.length },
+  ];
+  const lines = [heading];
+  if (item.text) {
+    const shift = heading.length + 1;
+    entities.push(...item.entities.map((e) => ({ ...e, offset: e.offset + shift })));
+    lines.push(item.text);
+  }
+  lines.push(stamp(item.timestamp));
+  return { text: lines.join('\n'), entities };
 }
 
 export function asMedia(item) {
@@ -77,12 +82,8 @@ export function asMedia(item) {
 
 export function request(item) {
   if (!item.file || !item.kind) {
-    const body = formatted(item);
-    const params = !item.text
-      ? { text: 'Тип сообщения не поддерживается.\n' + item.prefix }
-      : body.text.length > 4096
-        ? { text: item.text, entities: item.entities }
-        : body;
+    const body = formatted(item.text ? item : { ...item, text: 'Тип сообщения не поддерживается.' });
+    const params = body.text.length > 4096 ? { text: item.text, entities: item.entities } : body;
     return ['sendMessage', { ...params, link_preview_options: { is_disabled: true } }];
   }
   const params = { [item.kind]: item.file };

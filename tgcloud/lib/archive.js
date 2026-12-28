@@ -64,8 +64,8 @@ export async function publish(c, job, items) {
   // Keep native albums, round videos and stickers. Old retry payloads lack article metadata.
   const rich = first?.authorId && items.length === 1 && !['sticker', 'video_note'].includes(first.kind);
   const variants = [];
-  if (job.deleted) variants.push(deletion(job, prev, thread, record?.outgoing));
-  if (rich) variants.push(article(first));
+  if (job.deleted) variants.push(deletion(job, prev, thread, record?.outgoing, c.owner));
+  if (rich) variants.push(article(first, c.owner));
   let result;
   try {
     for (const variant of [...variants, null]) {

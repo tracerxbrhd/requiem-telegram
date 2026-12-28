@@ -94,7 +94,7 @@ test('one topic, attributed messages, edits, replies and deletion links', async 
   const updated = env.serial;
   await remove({ ...base, message_ids: [50, 51] }, ctx(5));
   const [a, b, c, d] = posts();
-  assert.deepEqual(a.rich_message.blocks[0].text, [{ type: 'italic', text: 'synthetic' }]);
+  assert.deepEqual(a.rich_message.blocks[2].text, [{ type: 'italic', text: 'synthetic' }]);
   assert.match(JSON.stringify(b.rich_message), /Я/);
   assert.match(JSON.stringify(c.rich_message), /Изменено/);
   assert.equal(b.reply_parameters.message_id, id);
@@ -180,7 +180,7 @@ test('media is resent using file IDs, unknown content marked', async () => {
     const post = posts().at(-1);
     const type = k === 'voice' ? 'voice_note' : k;
     if (['sticker', 'video_note'].includes(k)) assert.equal(post[k], file.file_id);
-    else assert.equal(post.rich_message.blocks[0][type].media, file.file_id);
+    else assert.equal(post.rich_message.blocks[2][type].media, file.file_id);
   }
   await receive({ ...base, text: '' }, ctx(99));
   assert.match(JSON.stringify(posts().at(-1).rich_message), /не поддерживается/);
@@ -246,7 +246,7 @@ test('unmapped deletions do not schedule phantom retries', async () => {
   assert.equal(posts().length, 0);
 });
 
-test('a conversation leads with its content and has just one signature per post', async () => {
+test('consecutive messages use directional author headers, dividers and localized footers', async () => {
   await start();
   await receive(
     { ...base, chat: { ...base.chat, username: 'example' }, text: '<tg-button> & 🐈' },
@@ -258,14 +258,16 @@ test('a conversation leads with its content and has just one signature per post'
   for (const blocks of [a, b, c])
     assert.deepEqual(
       blocks.map((b) => b.type),
-      ['paragraph', 'footer'],
+      ['table', 'divider', 'paragraph', 'footer'],
     );
-  assert.equal(a[0].text[0], '<tg-button> & 🐈');
-  assert.equal(a[1].text[0].url, 'https://t.me/example');
-  assert.equal(a[1].text[2].unix_time, base.date);
-  assert.equal(b[1].text[0].text, 'Я');
-  assert.equal(c[1].text[2].unix_time, base.date + 60);
-  assert.ok(c[1].text.includes('Изменено'));
+  assert.equal(a[2].text[0], '<tg-button> & 🐈');
+  assert.equal(a[0].cells[0][0].text[1].text.url, 'https://t.me/example');
+  assert.equal(a[0].cells[0][0].align, 'left');
+  assert.equal(a[3].text.unix_time, base.date);
+  assert.equal(b[0].cells[0][0].align, 'right');
+  assert.equal(b[0].cells[0][0].text[0].text.text, 'Я');
+  assert.equal(c[3].text.unix_time, base.date + 60);
+  assert.equal(c[0].cells[0][1].text.text, 'Изменено');
   assert.ok(!calls.some((c) => c.name === 'getUserProfilePhotos'));
 });
 
@@ -277,8 +279,8 @@ test('home and profile do not control the archive', async () => {
       .reply_markup.inline_keyboard.flat()
       .map((b) => b.callback_data);
   await message({ from: me, chat: me, text: '/start' });
-  assert.deepEqual(buttons(), ['archive', 'profile']);
-  assert.doesNotMatch(calls.at(-1).rich_message.html, /запись|форум|архив/i);
+  assert.deepEqual(buttons(), ['archive', 'profile', 'home']);
+  assert.match(calls.at(-1).rich_message.html, /Архив.*Идёт запись/);
   await click('profile');
   assert.deepEqual(buttons(), ['home', 'verify']);
   await click('verify');
@@ -288,7 +290,7 @@ test('home and profile do not control the archive', async () => {
   await click('pause');
   assert.ok(buttons().includes('enable:' + config().rev));
   await click('home');
-  assert.deepEqual(buttons(), ['archive', 'profile']);
+  assert.deepEqual(buttons(), ['archive', 'profile', 'home']);
   assert.equal(config().active, false);
 });
 test('unsupported rich messages fall back with linked signature and original entity offsets', async () => {
@@ -296,10 +298,12 @@ test('unsupported rich messages fall back with linked signature and original ent
   env.rich = false;
   await receive({ ...base, entities: [{ type: 'bold', offset: 0, length: 9 }] }, ctx(2));
   const p = posts().at(-1);
-  assert.equal(p.entities[1].url, 'tg://user?id=3');
-  assert.equal(p.text.slice(p.entities[1].offset, p.entities[1].offset + p.entities[1].length), 'Test');
-  assert.equal(p.entities[0].offset, 0);
-  assert.equal(p.text.slice(0, p.entities[0].length), 'synthetic');
+  const [profile, original] = p.entities;
+  assert.equal(profile.url, 'tg://user?id=3');
+  assert.equal(p.text.slice(profile.offset, profile.offset + profile.length), 'Test');
+  assert.equal(p.text.slice(original.offset, original.offset + original.length), 'synthetic');
+  assert.ok(profile.offset < original.offset);
+  assert.match(p.text.split('\n').at(-1), /UTC/);
 });
 test('panel separates settings, confirms detachment and edits in place', async () => {
   await start();
@@ -320,4 +324,23 @@ test('deletion points at the previous copy using legacy mapping', async () => {
   await remove({ ...base, message_ids: [50] }, ctx(4));
   assert.equal(posts()[0].reply_parameters.message_id, 97);
   assert.ok(posts()[0].rich_message.blocks.at(-1).text[1].unix_time > base.date);
+});
+
+test('home shows escaped owner and current module totals without adding write controls', async () => {
+  await start();
+  await receive(base, ctx(2));
+  await message({ chat: me, from: { ...me, first_name: 'A & <B>' }, text: '/start' });
+  const view = calls.at(-1);
+  assert.match(view.rich_message.html, /A &amp; &lt;B&gt;/);
+  assert.match(view.rich_message.html, /<hr\/>.*<table compact>.*<b>1<\/b>/);
+  assert.doesNotMatch(JSON.stringify(view.reply_markup), /pause|enable:|detach:/);
+});
+test('single deletion keeps identity above the notice time', async () => {
+  await start();
+  await receive(base, ctx(2));
+  await remove({ ...base, message_ids: [50] }, ctx(3));
+  const blocks = posts().at(-1).rich_message.blocks;
+  assert.match(JSON.stringify(blocks[0]), /tg:\/\/user/);
+  assert.match(JSON.stringify(blocks[0]), /Удалено/);
+  assert.equal(blocks.at(-1).type, 'footer');
 });

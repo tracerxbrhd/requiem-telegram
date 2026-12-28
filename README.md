@@ -18,9 +18,9 @@ No daemon runs on the phone. For later changes use `npx tgcloud status` and `npx
 
 ## Article view
 
-Text and supported individual media use structured Rich Messages. The author links to their Telegram profile when privacy settings allow it. Each post starts with the content and ends with a compact author and time signature. Profile photos are never requested. Albums, stickers and round videos retain native delivery. Explicit formatting rejections fall back to simpler messages.
+Text and supported individual media use structured Rich Messages. The author links to their Telegram profile when privacy settings allow it. An author header with direction and edit markers sits above a divider. The footer shows localized date and time. Native captions use the same order when space permits. Profile photos are never requested. Albums, stickers and round videos retain native delivery. Explicit formatting rejections fall back to simpler messages.
 
-The home panel opens modules and profile controls. Use /profile for connection status and /archive for capture, forum settings and statistics. Use /start to refresh after upgrading. Existing archive posts are unchanged. Old numeric message mappings still work. New mappings also record direction for single deletion notices. The deletion timestamp is when the notification was received.
+Home shows the signed-in owner, connection status and module summaries. Refresh updates the counters on demand. Recording controls remain in the archive module. Use /profile for connection status and /archive for capture, forum settings and statistics. Use /start to refresh after upgrading. Existing archive posts are unchanged. Old numeric message mappings still work. New mappings also record direction for single deletion notices. The deletion timestamp is when the notification was received.
 
 ## Smoke test
 

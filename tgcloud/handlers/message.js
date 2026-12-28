@@ -29,5 +29,5 @@ export default async function (m) {
     '/pause': 'pause',
     '/check': 'check',
   };
-  if (pages[cmd]) return panel(c, pages[cmd]);
+  if (pages[cmd]) return panel(c, pages[cmd], undefined, m.from);
 }

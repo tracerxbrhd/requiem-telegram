@@ -8,7 +8,8 @@ const modules = [
   {
     title: 'Архив',
     page: 'archive',
-    status: (c) => (c.active ? 'Запись' : c.group && c.connection ? 'Пауза' : 'Настроить'),
+    summary: archiveSummary,
+    status: (c) => (c.active ? 'Идёт запись' : c.group && c.connection ? 'Пауза' : 'Настроить'),
   },
 ];
 
@@ -51,7 +52,51 @@ async function metrics() {
   ];
 }
 
-async function screen(c, action) {
+const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+async function archiveSummary(detail = false) {
+  const labels = detail ? ['Текст', 'Медиа', 'В очереди'] : ['Записи', 'Правки', 'Удаления'];
+  const values = await kv.getMany(
+    detail
+      ? ['stat:texts', 'stat:media', 'stat:pending']
+      : ['stat:sent', 'stat:edits', 'stat:deletions'],
+  );
+  const plain = labels.map((l, i) => l + ' · ' + (values[i] || 0)).join('  ');
+  const row = (items) =>
+    '<tr>' + items.map((x) => '<td align="center">' + x + '</td>').join('') + '</tr>';
+  const html =
+    '<table compact>' + row(labels) + row(values.map((n) => '<b>' + (n || 0) + '</b>')) + '</table>';
+  return { html, plain };
+}
+
+async function dashboard(c, user) {
+  const name =
+    [user?.first_name, user?.last_name]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/[\r\n]+/g, ' ')
+      .slice(0, 48) || 'Профиль';
+  const state = c.connection ? 'Подключён' : 'Нет подключения';
+  const identity = '<a href="tg://user?id=' + c.owner + '">' + escape(name) + '</a>';
+  const html = ['<p><b>' + identity + '</b>  ·  ' + state + '</p>', '<hr/>'];
+  const plain = [name + ' · ' + state];
+  for (const m of modules) {
+    const status = m.status(c);
+    html.push('<h4>' + m.title + '  ·  <mark>' + status + '</mark></h4>');
+    plain.push(m.title + ' · ' + status);
+    const summary = await m.summary().catch(() => null);
+    if (summary) {
+      html.push(summary.html);
+      plain.push(summary.plain);
+    }
+  }
+  const keyboard = [
+    modules.map((m) => button(m.title + '  ›', m.page, 'primary')),
+    [button(c.connection ? 'Профиль' : 'Подключить профиль', 'profile'), button('Обновить', 'home')],
+  ];
+  return ['Requiem', html.join(''), keyboard, plain.join('\n')];
+}
+
+async function screen(c, action, user) {
   const ready = c.connection && c.group;
   if (action === 'stats') {
     const rows = await metrics();
@@ -118,26 +163,23 @@ async function screen(c, action) {
         : !c.group
           ? 'Выбери форум'
           : 'На паузе';
+    const summary = await archiveSummary(true).catch(() => null);
+    const hint = !c.active && ready ? 'Все выбранные чаты → ' + c.group : '';
     return [
       'Архив',
-      '<p>' +
+      '<p><mark>' +
         status +
-        '</p>' +
-        (!c.active && ready ? '<footer>Все выбранные чаты → ' + c.group + '</footer>' : ''),
+        '</mark></p>' +
+        (summary ? '<hr/>' + summary.html : '') +
+        (hint ? '<footer>' + hint + '</footer>' : ''),
       keyboard,
+      [status, summary?.plain, hint].filter(Boolean).join('\n'),
     ];
   }
-  return [
-    'Requiem',
-    '<footer>' + (c.connection ? 'Профиль подключён' : 'Профиль не подключён') + '</footer>',
-    [
-      ...modules.map((m) => [button(m.title + '  ·  ' + m.status(c), m.page)]),
-      [button(c.connection ? 'Профиль' : 'Подключить профиль', 'profile')],
-    ],
-  ];
+  return dashboard(c, user);
 }
 
-export async function panel(c, action = 'home', messageId) {
+export async function panel(c, action = 'home', messageId, user) {
   let note = '';
   try {
     if (action === 'verify')
@@ -158,7 +200,7 @@ export async function panel(c, action = 'home', messageId) {
     c = await read('config');
     note = 'Не удалось выполнить действие. Повтори попытку.';
   }
-  const [title, body, keyboard, plain] = await screen(c, action);
+  const [title, body, keyboard, plain] = await screen(c, action, user);
   const params = { chat_id: c.owner, reply_markup: { inline_keyboard: keyboard } };
   const rich_message = {
     html: '<h2>' + title + '</h2>' + body + (note ? '<footer>' + note + '</footer>' : ''),
