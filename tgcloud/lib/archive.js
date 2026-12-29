@@ -1,24 +1,29 @@
+import { key as accountKey } from './accounts.js';
 import { api, kv } from 'sdk';
 import { read, guard, topicKey, count } from './state.js';
 import { article, deletion } from './article.js';
 import { request, asMedia } from './format.js';
 
 const retention = { ttl: 30 * 86400 };
-const mapping = (job, thread, id) => ['msg', job.group, thread, job.peer, id].join(':');
+const mapping = (job, thread, id) => job.ns + ['msg', job.group, thread, job.peer, id].join(':');
 
 export async function publish(c, job, items) {
   if (!(await guard(c))) {
-    await count('skipped');
+    await count(c, 'skipped');
     return;
   }
   const key = topicKey(c, job.peer);
   let thread = await read(key);
+  if (!thread && c.legacy && thread === null) {
+    thread = await read(key.slice(c.ns.length));
+    if (thread) await kv.set(key, thread);
+  }
   if (!thread) {
     if (job.deleted) {
-      await count('skipped');
+      await count(c, 'skipped');
       return;
     }
-    if (!(await kv.add('lock:' + key, 1, { ttl: 15 }))) return 2;
+    if (!(await kv.add(key + ':lock', 1, { ttl: 15 }))) return 2;
     try {
       thread = await read(key);
       if (!thread) {
@@ -27,16 +32,20 @@ export async function publish(c, job, items) {
         await kv.set(key, thread);
       }
     } finally {
-      await kv.delete('lock:' + key);
+      await kv.delete(key + ':lock');
     }
   }
+  if (c.reply) await kv.set(c.ns + 'thread:' + job.group + ':' + thread, job.peer, retention);
   const target = {
     chat_id: c.group,
     message_thread_id: thread,
     protect_content: true,
     disable_notification: true,
   };
-  const lookup = (id) => read(mapping(job, thread, id));
+  const lookup = async (id) => {
+    const ref = mapping(job, thread, id);
+    return (await read(ref)) || (c.legacy ? await read(ref.slice(c.ns.length)) : null);
+  };
   const first = items[0];
   const original = job.deleted ? job.deleted[0] : first.edit ? first.id : first.reply;
   const record = original && (await lookup(original));
@@ -69,8 +78,8 @@ export async function publish(c, job, items) {
   let result;
   try {
     for (const variant of [...variants, null]) {
-      if ((await read('config'))?.rev !== c.rev) {
-        await count('skipped');
+      if ((await read(accountKey(c.owner)))?.rev !== c.rev) {
+        await count(c, 'skipped');
         return;
       }
       try {
@@ -106,5 +115,5 @@ export async function publish(c, job, items) {
         );
     }
   }
-  await count('sent', sent.length);
+  await count(c, 'sent', sent.length);
 }

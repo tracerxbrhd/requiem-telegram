@@ -52,9 +52,9 @@ export const kv = {
   },
 };
 export const tasks = {
-  async enqueue(name, job, { delay }) {
-    assert.equal(name, 'deliver');
-    queue.push({ job: structuredClone(job), delay });
+  async enqueue(name, job, { delay } = {}) {
+    assert.ok(['deliver', 'followup', 'clean', 'remind'].includes(name));
+    queue.push({ name, job: structuredClone(job), delay });
   },
 };
 export const api = new Proxy(
@@ -64,6 +64,8 @@ export const api = new Proxy(
       return async (p) => {
         calls.push({ ...structuredClone(p), name });
         switch (name) {
+          case 'createInvoiceLink':
+            return 'https://t.me/invoice';
           case 'getMe':
             return { id: 2, username: 'requiem_test' };
           case 'getChat':
@@ -74,11 +76,24 @@ export const api = new Proxy(
               username: env.public ? 'public' : '',
             };
           case 'getChatMember':
-            return { status: p.user_id === 1 ? 'creator' : 'administrator', can_manage_topics: true };
+            return {
+              status:
+                p.user_id === (p.chat_id === -6 ? 4 : 1)
+                  ? 'creator'
+                  : p.user_id === 2
+                    ? 'administrator'
+                    : 'member',
+              can_delete_messages: true,
+              can_manage_topics: true,
+            };
           case 'getChatMemberCount':
             return env.size;
           case 'getBusinessConnection':
-            return { id: p.business_connection_id, user: { id: 1 }, is_enabled: env.valid };
+            return {
+              id: p.business_connection_id,
+              user: { id: p.business_connection_id === 'other' ? 4 : 1 },
+              is_enabled: env.valid,
+            };
           case 'createForumTopic':
             return { message_thread_id: ++env.serial };
           case 'sendRichMessage':
@@ -92,3 +107,9 @@ export const api = new Proxy(
     },
   },
 );
+export class EndpointError extends Error {}
+kv.entries = async ({ prefix, limit = 100 }) => ({
+  entries: [...values].filter(([k]) => k.startsWith(prefix)).slice(0, limit),
+  cursor: null,
+});
+kv.list = async (params) => ({ keys: (await kv.entries(params)).entries.map(([k]) => k), cursor: null });

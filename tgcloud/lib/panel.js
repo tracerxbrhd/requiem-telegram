@@ -1,3 +1,6 @@
+import { help } from './commands.js';
+import { shop } from './billing.js';
+import { key } from './accounts.js';
 import { api, kv } from 'sdk';
 import { read, change, safeGroup, validConnection } from './state.js';
 
@@ -13,7 +16,7 @@ const modules = [
   },
 ];
 
-async function metrics() {
+async function metrics(c) {
   const keys = [
     'received',
     'sent',
@@ -30,9 +33,9 @@ async function metrics() {
     'media',
     'unsupported',
   ];
-  const values = await kv.getMany(keys.map((k) => 'stat:' + k));
+  const values = await kv.getMany(keys.map((k) => c.ns + 'stat:' + k));
   const s = Object.fromEntries(keys.map((k, i) => [k, values[i] || 0]));
-  const times = ((await read('times')) || []).sort((a, b) => a - b);
+  const times = ((await read(c.ns + 'times')) || []).sort((a, b) => a - b);
   return [
     ['Получено событий', s.received],
     ['Записей', s.sent],
@@ -53,12 +56,13 @@ async function metrics() {
 }
 
 const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-async function archiveSummary(detail = false) {
+async function archiveSummary(c, detail = false) {
   const labels = detail ? ['Текст', 'Медиа', 'В очереди'] : ['Записи', 'Правки', 'Удаления'];
   const values = await kv.getMany(
-    detail
+    (detail
       ? ['stat:texts', 'stat:media', 'stat:pending']
-      : ['stat:sent', 'stat:edits', 'stat:deletions'],
+      : ['stat:sent', 'stat:edits', 'stat:deletions']
+    ).map((k) => c.ns + k),
   );
   const plain = labels.map((l, i) => l + ' · ' + (values[i] || 0)).join('  ');
   const row = (items) =>
@@ -83,7 +87,7 @@ async function dashboard(c, user) {
     const status = m.status(c);
     html.push('<h4>' + m.title + '  ·  <mark>' + status + '</mark></h4>');
     plain.push(m.title + ' · ' + status);
-    const summary = await m.summary().catch(() => null);
+    const summary = await m.summary(c).catch(() => null);
     if (summary) {
       html.push(summary.html);
       plain.push(summary.plain);
@@ -93,13 +97,36 @@ async function dashboard(c, user) {
     modules.map((m) => button(m.title + '  ›', m.page, 'primary')),
     [button(c.connection ? 'Профиль' : 'Подключить профиль', 'profile'), button('Обновить', 'home')],
   ];
+  keyboard.push([button('Команды', 'commands'), button('Правила · ' + (c.rules?.length || 0), 'rules')]);
+  const { app } = await shop();
+  if (app) keyboard.unshift([{ text: 'Открыть Requiem', web_app: { url: app }, style: 'primary' }]);
   return ['Requiem', html.join(''), keyboard, plain.join('\n')];
 }
 
 async function screen(c, action, user) {
+  if (action === 'commands' || action === 'rules') {
+    const commands = action === 'commands';
+    const text = commands
+      ? 'В записываемом диалоге · команды видны собеседнику\n' + help
+      : 'Включено правил · ' +
+        (c.rules || []).filter((r) => r.on).length +
+        '\nАвтоответов в чатах · ' +
+        Object.keys(c.away || {}).length;
+    const { app } = await shop();
+    const rows = app ? [[{ text: 'Настроить', web_app: { url: app + '#rules' } }], [home]] : [[home]];
+    return [
+      commands ? 'Команды' : 'Правила',
+      text
+        .split('\n')
+        .map((l) => '<p>' + escape(l) + '</p>')
+        .join(''),
+      rows,
+      text,
+    ];
+  }
   const ready = c.connection && c.group;
   if (action === 'stats') {
-    const rows = await metrics();
+    const rows = await metrics(c);
     return [
       'Архив · Статистика',
       '<table compact>' +
@@ -163,7 +190,7 @@ async function screen(c, action, user) {
         : !c.group
           ? 'Выбери форум'
           : 'На паузе';
-    const summary = await archiveSummary(true).catch(() => null);
+    const summary = await archiveSummary(c, true).catch(() => null);
     const hint = !c.active && ready ? 'Все выбранные чаты → ' + c.group : '';
     return [
       'Архив',
@@ -197,7 +224,7 @@ export async function panel(c, action = 'home', messageId, user) {
       }
     }
   } catch {
-    c = await read('config');
+    c = await read(key(c.owner));
     note = 'Не удалось выполнить действие. Повтори попытку.';
   }
   const [title, body, keyboard, plain] = await screen(c, action, user);

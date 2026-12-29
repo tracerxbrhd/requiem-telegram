@@ -1,8 +1,9 @@
-import { read, change } from '../lib/state.js';
+import { account } from '../lib/accounts.js';
+import { change } from '../lib/state.js';
 
 export default async function (link, ctx) {
   for (let i = 0; i < 4; i++) {
-    const c = await read('config');
+    const c = await account(link.user.id, true);
     if (!c || link.user.id !== c.owner) return;
     if (!link.is_enabled && c.connection !== link.id) return;
     const update = ctx.update.update_id;

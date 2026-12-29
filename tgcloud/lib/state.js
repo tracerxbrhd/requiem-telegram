@@ -1,19 +1,10 @@
 import { api, kv } from 'sdk';
 
-export const read = (key) => kv.get(key, { consistent: true });
-export const count = (name, n = 1) => kv.incr('stat:' + name, n);
-export const topicKey = (c, peer) => 'topic:' + c.group + ':' + peer;
-
-export async function change(c, patch) {
-  const result = await kv.compareAndSwap('config', c, {
-    ...c,
-    ...patch,
-    rev: c.rev + 1,
-    active: patch.active === true,
-  });
-  if (!result.ok) throw new Error('State changed');
-  return result.value;
-}
+import { read, save, key, account } from './accounts.js';
+export { read };
+export const count = (c, name, n = 1) => kv.incr(c.ns + 'stat:' + name, n);
+export const topicKey = (c, peer) => c.ns + 'topic:' + c.group + ':' + peer;
+export const change = (c, patch) => save(c, { ...patch, active: patch.active === true });
 
 export async function safeGroup(group, owner) {
   if (!Number.isSafeInteger(group) || group >= 0) return false;
@@ -46,7 +37,7 @@ export async function validConnection(c) {
 }
 
 export async function guard(c) {
-  if (!c.active || (await read('config'))?.rev !== c.rev) return false;
+  if (!c.active || (await read(key(c.owner)))?.rev !== c.rev) return false;
   let valid;
   try {
     valid = (await validConnection(c)) && (await safeGroup(c.group, c.owner));
@@ -58,18 +49,19 @@ export async function guard(c) {
     await change(c, {});
     return false;
   }
-  return (await read('config'))?.rev === c.rev;
+  return (await read(key(c.owner)))?.rev === c.rev;
 }
 
-export async function timing(start) {
+export async function timing(c, start) {
   const ms = Date.now() - start;
-  await count('ms', ms);
-  await count('samples');
-  const current = (await read('times')) || [];
-  await kv.set('times', [...current.slice(-99), ms]);
+  await count(c, 'ms', ms);
+  await count(c, 'samples');
+  const current = (await read(c.ns + 'times')) || [];
+  await kv.set(c.ns + 'times', [...current.slice(-99), ms]);
 }
 
 export async function membership(event) {
-  const c = await read('config');
+  const id = await read('forum:' + event.chat.id);
+  const c = await account(id);
   if (c?.active && c.group === event.chat.id) await change(c, {});
 }
